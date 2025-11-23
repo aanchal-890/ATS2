@@ -1,40 +1,30 @@
-const { OpenAI } = require('openai');
-const { openaiApiKey } = require('../config/config');
+const { GoogleGenerativeAI } = require("@google/generative-ai");
+const { geminiApiKey } = require("../config/config");
 
-// Initialize OpenAI client
-const openai = new OpenAI({
-  apiKey: openaiApiKey,
-});
+// Initialize Gemini client
+const genAI = new GoogleGenerativeAI(geminiApiKey);
+const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
 
 /**
  * Sanitize and fix JSON response.
- * @param {string} responseText - Raw response text from OpenAI.
+ * @param {string} responseText - Raw response text from Gemini.
  * @returns {object[]} - Parsed JSON array.
  */
-
 const sanitizeJsonResponse = (responseText) => {
   try {
-    // Try parsing the JSON directly
     return JSON.parse(responseText);
   } catch (error) {
     console.warn("Malformed JSON detected. Attempting to fix...", error.message);
 
-    // Step 1: Check if the response ends with a valid closing bracket
     if (!responseText.trim().endsWith("]")) {
       console.warn("JSON is missing closing ']'.");
-
-      // Step 2: Find the last valid closing "}"
       const lastClosingBraceIndex = responseText.lastIndexOf("}");
       if (lastClosingBraceIndex !== -1) {
-        // Truncate everything after the last "}"
         responseText = responseText.substring(0, lastClosingBraceIndex + 1);
       }
-
-      // Step 3: Add the closing bracket "]"
       responseText = `${responseText.trim()}]`;
     }
 
-    // Attempt parsing again after fixing
     try {
       return JSON.parse(responseText);
     } catch (finalError) {
@@ -44,12 +34,8 @@ const sanitizeJsonResponse = (responseText) => {
   }
 };
 
-
-
-
-
 /**
- * Find soft matches between two sets of keywords using OpenAI.
+ * Find soft matches between two sets of keywords using Gemini.
  * @param {string[]} resumeKeywords - Keywords extracted from the resume.
  * @param {string[]} jobKeywords - Keywords extracted from the job description.
  * @returns {Promise<object[]>} - Array of matched keywords with confidence scores.
@@ -70,40 +56,36 @@ const findSoftMatches = async (resumeKeywords, jobKeywords) => {
         "resumeKeyword": "keyword from resume",
         "jobKeyword": "keyword from job description",
         "confidence": 0.85
-      },
-      ...
-    ].
-    
-    - All numbers (e.g., confidence) must be valid decimals between 0 and 1.
-    - Ensure the response is valid JSON with no extra text or formatting.
-    - Do not include explanations, headers, or footers.
+      }
+    ]
+
+    - All numbers (e.g., confidence) must be decimals between 0 and 1.
+    - Ensure the response is valid JSON.
+    - Do NOT add explanations or extra text.
 
     Resume Keywords: ${resumeKeywords.join(", ")}
     Job Keywords: ${jobKeywords.join(", ")}
 
-    Respond with only the JSON array.
+    Respond ONLY with the JSON array.
     `;
 
-    console.log("OpenAI Prompt for Soft Matching:", prompt);
+    console.log("Gemini Prompt for Soft Matching:", prompt);
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [{ role: "user", content: prompt }],
-      max_tokens: 500,
-    });
+    // Call Gemini
+    const result = await model.generateContent(prompt);
+    let responseText = result.response.text().trim();
 
-    let responseText = response.choices[0].message.content.trim();
-    console.log("Raw Response from OpenAI:", responseText);
+    console.log("Raw Response from Gemini:", responseText);
 
-    // Remove extraneous text, if any
+    // Strip ```json fences if present
     if (responseText.startsWith("```")) {
       responseText = responseText.replace(/```(?:json)?/g, "").trim();
     }
 
-    // Sanitize and parse the JSON response
+    // Sanitize & parse JSON
     const matches = sanitizeJsonResponse(responseText);
 
-    // Validate and sort matches
+    // Validate
     matches.forEach((match) => {
       if (
         typeof match.resumeKeyword !== "string" ||
@@ -116,13 +98,15 @@ const findSoftMatches = async (resumeKeywords, jobKeywords) => {
       }
     });
 
+    // Sort by confidence
     matches.sort((a, b) => b.confidence - a.confidence);
-    console.log("Sorted Matches:", matches);
 
+    console.log("Sorted Matches:", matches);
     return matches;
+
   } catch (error) {
     console.error("Error during soft matching:", error.message);
-    throw new Error("Failed to find soft matches using OpenAI.");
+    throw new Error("Failed to find soft matches using Gemini.");
   }
 };
 
